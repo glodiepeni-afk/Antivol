@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AntiVol</title>
+<meta name="claude:search" content="Tableau de bord AntiVol : connexion par email/mot de passe, affiche l'état d'un téléphone (en ligne, dernière connexion) et un bouton pour demander son verrouillage à distance en cas de perte ou de vol. Ressemble à une app de type Localiser mon iPhone ou Find My Device, en plus simple.">
+<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-app-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-auth-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-firestore-compat.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#F4F5F7; --card:#FFFFFF; --border:#E6E8EC; --text:#1A1D21; --muted:#6B7280;
+    --accent:#2F6FED; --accent-dark:#1E4FB8; --danger:#D92D20; --ok:#2CB67D; --field-bg:#FFFFFF;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#15171B; --card:#1E2025; --border:#2C2F36; --text:#F2F3F5; --muted:#9CA3AF;
+      --accent:#5B8DEF; --accent-dark:#7CA5F2; --danger:#F0564A; --ok:#38D996; --field-bg:#24262B;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#15171B; --card:#1E2025; --border:#2C2F36; --text:#F2F3F5; --muted:#9CA3AF;
+    --accent:#5B8DEF; --accent-dark:#7CA5F2; --danger:#F0564A; --ok:#38D996; --field-bg:#24262B;
+    color-scheme: dark;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;font-family:'Inter',system-ui,sans-serif;background:var(--bg);color:var(--text);
+       padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+  html{scroll-padding-top:env(safe-area-inset-top,0px)}
+  a{color:var(--accent)} a:hover{color:var(--accent-dark)}
+  .btn{border:none;border-radius:12px;font-family:inherit;font-weight:600;cursor:pointer;transition:transform .08s ease}
+  .btn:active{transform:scale(0.98)}
+  .btn:disabled{opacity:.6;cursor:default}
+  .field{width:100%;padding:13px 14px;border:1px solid var(--border);border-radius:10px;font-family:inherit;
+         font-size:15px;background:var(--field-bg);color:var(--text)}
+  .field:focus{outline:2px solid var(--accent);border-color:var(--accent)}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:16px}
+  .hidden{display:none !important}
+  .msg{font-size:13px;margin:0}
+  .msg.error{color:var(--danger)}
+  .msg.ok{color:var(--ok)}
+  .topbar{display:flex;align-items:center;justify-content:space-between;padding:18px 32px;
+          background:var(--card);border-bottom:1px solid var(--border)}
+  .wrap{max-width:720px;width:100%;margin:0 auto;padding:40px 20px;display:flex;flex-direction:column;gap:20px}
+  .center-screen{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:32px}
+</style>
+</head>
+<body>
+
+<!-- Écran de connexion / inscription -->
+<div id="authScreen" class="center-screen">
+  <div style="width:100%;max-width:380px;display:flex;flex-direction:column;gap:24px">
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center">
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M12 2L4 5V11C4 16 7.5 20 12 22C16.5 20 20 16 12 2Z" fill="var(--accent)" style="fill:var(--accent)"/>
+        <path d="M9 12L11 14L15.5 9.5" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <h1 style="margin:0;font-size:22px;font-weight:700">AntiVol</h1>
+      <p id="authSubtitle" style="margin:0;font-size:14px;color:var(--muted)">Connecte-toi pour accéder à ton tableau de bord.</p>
+    </div>
+
+    <div class="card" style="padding:26px;display:flex;flex-direction:column;gap:14px">
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <label for="email" style="font-size:13px;font-weight:500">Adresse email</label>
+        <input id="email" type="email" class="field" placeholder="toi@exemple.com" autocomplete="email">
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <label for="password" style="font-size:13px;font-weight:500">Mot de passe</label>
+        <input id="password" type="password" class="field" placeholder="••••••••" autocomplete="current-password">
+      </div>
+
+      <p id="authMsg" class="msg hidden"></p>
+
+      <button id="loginBtn" class="btn" style="background:var(--accent);color:#fff;padding:14px;font-size:15px">Se connecter</button>
+      <button id="signupBtn" class="btn" style="background:transparent;color:var(--accent);padding:6px;font-size:14px">Créer un compte</button>
+      <button id="resetBtn" class="btn" style="background:transparent;color:var(--muted);padding:2px;font-size:13px">Mot de passe oublié ?</button>
+    </div>
+    <p style="margin:0;text-align:center;font-size:12px;color:var(--muted)">
+      La récupération se fait par email — utile si tu as perdu ton téléphone.
+    </p>
+  </div>
+</div>
+
+<!-- Tableau de bord -->
+<div id="dashScreen" class="hidden">
+  <div class="topbar">
+    <div style="display:flex;align-items:center;gap:10px">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M12 2L4 5V11C4 16 7.5 20 12 22C16.5 20 20 16 12 2Z" fill="var(--accent)" style="fill:var(--accent)"/>
+        <path d="M9 12L11 14L15.5 9.5" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span style="font-size:18px;font-weight:700">AntiVol</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:14px">
+      <span id="userEmail" style="font-size:14px;color:var(--muted)"></span>
+      <button id="logoutBtn" class="btn" style="background:transparent;color:var(--muted);padding:8px 10px;font-size:14px">Déconnexion</button>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div>
+      <h1 style="margin:0 0 4px 0;font-size:26px;font-weight:700">Mon téléphone</h1>
+      <p style="margin:0;font-size:14px;color:var(--muted)">Vérifie l'état de ton appareil et bloque-le si besoin.</p>
+    </div>
+
+    <div class="card" style="padding:24px;display:flex;align-items:center;gap:18px">
+      <div style="width:50px;height:50px;border-radius:12px;background:var(--bg);display:flex;align-items:center;justify-content:center;flex-shrink:0">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="7" y="2" width="10" height="20" rx="2" stroke="var(--accent)" stroke-width="1.8"/>
+        </svg>
+      </div>
+      <div style="flex:1">
+        <div style="font-weight:600">Mon téléphone</div>
+        <div id="statusLine" style="font-size:14px;color:var(--muted);margin-top:3px">Chargement du statut…</div>
+      </div>
+    </div>
+
+    <div class="card" style="padding:24px;display:flex;flex-direction:column;gap:14px">
+      <div style="font-size:14px;font-weight:600">Actions à distance</div>
+      <button id="lockBtn" class="btn" style="background:var(--danger);color:#fff;padding:16px;font-size:16px">
+        Verrouiller mon téléphone
+      </button>
+      <button id="unlockBtn" class="btn hidden" style="background:var(--ok);color:#fff;padding:16px;font-size:16px">
+        Déverrouiller mon téléphone
+      </button>
+      <p id="lockMsg" class="msg hidden"></p>
+      <p style="margin:0;font-size:13px;color:var(--muted)">
+        Le verrouillage prend effet dès que le téléphone se connecte à Internet. L'app installée sur le téléphone n'existe pas encore — cette demande est pour l'instant seulement enregistrée.
+      </p>
+    </div>
+  </div>
+</div>
+
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyATlSVIxabKM538yNk_w2UOEBTefacqpUo",
+  authDomain: "antivol-50baf.firebaseapp.com",
+  projectId: "antivol-50baf",
+  storageBucket: "antivol-50baf.firebasestorage.app",
+  messagingSenderId: "976445355199",
+  appId: "1:976445355199:web:32e2cd2cc4e79cc202020a"
+};
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+
+const $ = (id) => document.getElementById(id);
+const authScreen = $("authScreen"), dashScreen = $("dashScreen");
+const emailInput = $("email"), passwordInput = $("password"), authMsg = $("authMsg");
+
+function showAuthMsg(text, isError){
+  authMsg.textContent = text;
+  authMsg.className = "msg " + (isError ? "error" : "ok");
+}
+
+$("loginBtn").addEventListener("click", async () => {
+  try {
+    await auth.signInWithEmailAndPassword(emailInput.value.trim(), passwordInput.value);
+  } catch (err) {
+    showAuthMsg(messageFor(err), true);
+  }
+});
+
+$("signupBtn").addEventListener("click", async () => {
+  try {
+    await auth.createUserWithEmailAndPassword(emailInput.value.trim(), passwordInput.value);
+    showAuthMsg("Compte créé avec succès.", false);
+  } catch (err) {
+    showAuthMsg(messageFor(err), true);
+  }
+});
+
+$("resetBtn").addEventListener("click", async () => {
+  if (!emailInput.value.trim()) {
+    showAuthMsg("Entre d'abord ton adresse email ci-dessus.", true);
+    return;
+  }
+  try {
+    await auth.sendPasswordResetEmail(emailInput.value.trim());
+    showAuthMsg("Email de réinitialisation envoyé, vérifie ta boîte mail.", false);
+  } catch (err) {
+    showAuthMsg(messageFor(err), true);
+  }
+});
+
+$("logoutBtn").addEventListener("click", () => auth.signOut());
+
+async function setLockState(locked){
+  const user = auth.currentUser;
+  if (!user) return;
+  const lockBtn = $("lockBtn"), unlockBtn = $("unlockBtn"), lockMsg = $("lockMsg");
+  lockBtn.disabled = true; unlockBtn.disabled = true;
+  try {
+    await db.collection("devices").doc(user.uid).set({
+      lockRequested: locked,
+      lockRequestedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge: true });
+    lockMsg.textContent = locked ? "Demande de verrouillage enregistrée." : "Demande de déverrouillage enregistrée.";
+    lockMsg.className = "msg ok";
+    applyLockUI(locked);
+  } catch (err) {
+    lockMsg.textContent = "Erreur : " + err.message;
+    lockMsg.className = "msg error";
+  } finally {
+    lockBtn.disabled = false; unlockBtn.disabled = false;
+  }
+}
+
+function applyLockUI(locked){
+  $("lockBtn").classList.toggle("hidden", locked);
+  $("unlockBtn").classList.toggle("hidden", !locked);
+  $("statusLine").textContent = locked
+    ? "Verrouillage demandé — en attente que le téléphone se connecte."
+    : "Aucune demande de verrouillage en cours.";
+}
+
+$("lockBtn").addEventListener("click", () => setLockState(true));
+$("unlockBtn").addEventListener("click", () => setLockState(false));
+
+function messageFor(err){
+  const map = {
+    "auth/invalid-email": "Adresse email invalide.",
+    "auth/missing-password": "Entre un mot de passe.",
+    "auth/weak-password": "Le mot de passe doit faire au moins 6 caractères.",
+    "auth/email-already-in-use": "Un compte existe déjà avec cet email.",
+    "auth/invalid-credential": "Email ou mot de passe incorrect.",
+    "auth/user-not-found": "Aucun compte avec cet email.",
+    "auth/wrong-password": "Mot de passe incorrect."
+  };
+  return map[err.code] || ("Erreur : " + err.message);
+}
+
+auth.onAuthStateChanged(async (user) => {
+  if (user) {
+    authScreen.classList.add("hidden");
+    dashScreen.classList.remove("hidden");
+    $("userEmail").textContent = user.email;
+    const statusLine = $("statusLine");
+    try {
+      const doc = await db.collection("devices").doc(user.uid).get();
+      applyLockUI(doc.exists && !!doc.data().lockRequested);
+    } catch (err) {
+      statusLine.textContent = "Impossible de charger le statut pour le moment.";
+    }
+  } else {
+    dashScreen.classList.add("hidden");
+    authScreen.classList.remove("hidden");
+  }
+});
+</script>
+</body>
+</html>
